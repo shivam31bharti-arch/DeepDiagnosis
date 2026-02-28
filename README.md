@@ -5,6 +5,11 @@ A production-ready **XGBoost + Neural Network ensemble** for multi-class disease
 > Built as part of research work published at IEEE conferences (2024).
 
 ---
+## Live Demo
+
+(Coming soon — working UI demo GIF will be added here)
+
+---
 
 ## Overview
 
