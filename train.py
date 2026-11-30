@@ -1,12 +1,14 @@
 """
 DeepDiagnosis V3 - Ensemble Training Pipeline
 =================================================
-Strategy: XGBoost (best for tabular) + TensorFlow MLP
+Strategy: XGBoost + TensorFlow MLP, combined by weighted soft voting.
 
-Key insight: Pure neural networks plateau at ~86% on this dataset
-because it's sparse binary tabular data (avg 5.3 symptoms per sample,
-377 features, 677 classes). XGBoost + tree-based models dominate on
-this data type. We use an ensemble for maximum accuracy.
+The data is sparse binary tabular data (each row has a handful of symptoms
+set out of several hundred columns), where gradient-boosted trees are strong;
+the MLP adds a second, differently-biased model to the ensemble.
+
+Paths default to ./data and ./models next to this file and can be overridden
+with the DD_DATA_PATH and DD_MODEL_DIR environment variables.
 """
 
 import os
@@ -38,8 +40,12 @@ from tensorflow.keras import layers, callbacks, regularizers
 # =============================================
 # CONFIG
 # =============================================
-DATA_PATH      = "c:/Disease/Final_Augmented_dataset_Diseases_and_Symptoms.csv"
-MODEL_DIR      = "c:/Disease/models"
+BASE_DIR       = os.path.dirname(os.path.abspath(__file__))
+DATA_PATH      = os.environ.get(
+    "DD_DATA_PATH",
+    os.path.join(BASE_DIR, "data", "Final_Augmented_dataset_Diseases_and_Symptoms.csv"),
+)
+MODEL_DIR      = os.environ.get("DD_MODEL_DIR", os.path.join(BASE_DIR, "models"))
 RANDOM_SEED    = 42
 MIN_CLASS_SIZE = 10
 BATCH_SIZE     = 256
@@ -290,5 +296,5 @@ print(f"  Top-3      : {ens_top3*100:.2f}%")
 print(f"  Top-5      : {ens_top5*100:.2f}%")
 print(f"  Classes    : {num_classes}")
 print("=" * 60)
-print("\n  All files saved to c:/Disease/models/")
+print(f"\n  All files saved to {MODEL_DIR}")
 print("  Next: python app.py\n")

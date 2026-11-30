@@ -1,164 +1,121 @@
-# DeepDiagnosis — Medical AI Classification System
+# DeepDiagnosis
 
-A production-ready **XGBoost + Neural Network ensemble** for multi-class disease prediction across **723 conditions**.
+Predicts the most likely diseases from a list of symptoms. An XGBoost model and a neural network are trained on a public symptom–disease dataset and combined by weighted soft voting. A small Flask app serves the predictions through a REST API and a web page.
 
-> Built as part of research work published at IEEE conferences (2024).
+> Educational project. It is not a medical device and must not be used to diagnose anyone.
 
----
-## Live Demo
+## Results
 
-(Coming soon — working UI demo GIF will be added here)
+Last training run, held-out test split:
 
----
-
-## Overview
-
-| Attribute | Value |
+| | |
 |---|---|
-| **Dataset** | 246,000 rows × 373 symptom features |
-| **Classes** | 723 disease categories |
-| **Best accuracy** | 85.52% (Recall-optimized ensemble) |
-| **Architecture** | Soft-voting ensemble: XGBoost + MLP |
-| **Deployment** | Flask REST API |
+| Ensemble accuracy (XGBoost + MLP) | **85.52%** |
+| Disease classes | 723 |
+| Training data | ~246,000 rows |
 
-**Design priority:** Recall-first (minimizing false negatives is critical in clinical classification — missing a disease is worse than a false alarm).
+`train.py` also prints XGBoost-only and MLP-only accuracy, plus top-3 and top-5 accuracy for the ensemble. All of these are saved to `models/training_summary.json` and returned by `GET /health`.
 
----
+## How it works
 
-## Architecture
-
-```
-Input Symptoms (binary vector, 373 features)
-            │
-    ┌───────┴───────┐
-    │               │
-XGBoost (raw)    MLP Neural Net (scaled)
-    │               │
-    └───────┬───────┘
-     Weighted soft-vote
-            │
-     Top-K Predictions
+```mermaid
+flowchart LR
+    A[Symptom names] --> B[0/1 symptom vector]
+    B --> C[XGBoost]
+    B --> D[StandardScaler] --> E[MLP]
+    C --> F[Weighted average of probabilities]
+    E --> F
+    F --> G[Top-k diseases with confidence]
 ```
 
-**Ensemble selection:** Weighted soft-voting with grid-searched weights. Outperforms both single models on this sparse binary tabular data.
+**Data.** The augmented diseases-and-symptoms dataset from Kaggle (`Final_Augmented_dataset_Diseases_and_Symptoms.csv`). The first column is the disease; every other column is a 0/1 flag for one symptom. Rows with missing values are dropped, and diseases with fewer than 10 examples are removed (`MIN_CLASS_SIZE`).
 
----
+**Split.** Stratified 70 / 15 / 15 train / validation / test, `random_state=42`.
 
-## Project Structure
+**XGBoost.** `multi:softprob`, up to 300 rounds, depth 8, learning rate 0.1, 0.8 row and column subsampling, `hist` tree method, early stopping after 30 rounds without improvement in validation log-loss. It is trained with class-balanced sample weights so that rare diseases are not drowned out by common ones.
 
-```
-DeepDiagnosis/
-├── train.py              # Ensemble training pipeline (XGBoost + MLP)
-├── app.py                # Flask REST API
-├── requirements.txt      # Dependencies
-├── templates/            # Web UI
-└── models/               # Serialized model artifacts (gitignored)
-    ├── xgb_model.joblib
-    ├── nn_model.keras
-    ├── label_encoder.joblib
-    ├── scaler.joblib
-    ├── ensemble_config.json
-    └── training_summary.json
-```
+**MLP (Keras).** Dense 512 → 256 → 128, each with batch normalisation, ReLU, dropout (0.4 / 0.3 / 0.2) and L2 regularisation, then a softmax output. Adam at 1e-3, batch size 256, up to 60 epochs with early stopping on validation accuracy and learning-rate halving on plateau. Inputs are standardised; XGBoost uses the raw 0/1 features.
 
----
+**Ensemble.** A weighted average of the two probability vectors. The XGBoost weight is grid-searched over 0.3–0.8 and saved to `models/ensemble_config.json`.
 
-## API Endpoints
+**Serving.** `app.py` loads the saved artifacts, matches incoming symptom names to the training columns (case-insensitive), runs both models on CPU and returns the top-k diseases. Symptom names it doesn't recognise are returned in `unmatched_symptoms` instead of being silently dropped.
 
-### `POST /predict`
-Predict top-K diseases from a list of symptoms.
+## API
 
-**Request:**
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/` | Web page |
+| `POST` | `/predict` | Top-k diseases for a list of symptoms |
+| `GET` | `/symptoms` | Every symptom name the model knows, for autocomplete |
+| `GET` | `/diseases` | Every disease class |
+| `GET` | `/health` | Model version, class and symptom counts, saved accuracies |
+
+`POST /predict`
+
 ```json
-{
-  "symptoms": ["fever", "cough", "fatigue"],
-  "top_k": 5
-}
+{ "symptoms": ["fever", "cough", "fatigue"], "top_k": 5 }
 ```
 
-**Response:**
+Response shape:
+
 ```json
 {
   "status": "ok",
+  "symptoms_received": 3,
   "symptoms_matched": 3,
+  "unmatched_symptoms": [],
   "predictions": [
-    {"disease": "Influenza", "confidence": 72.4},
-    {"disease": "Common Cold", "confidence": 14.1}
+    { "disease": "<disease name>", "confidence": 41.27 }
   ]
 }
 ```
 
-### `GET /symptoms`
-Returns all 373 valid symptom names (for autocomplete).
+`confidence` is the ensemble probability as a percentage. `top_k` defaults to 5. An empty or missing `symptoms` list returns HTTP 400.
 
-### `GET /diseases`
-Returns all 723 disease categories.
-
-### `GET /health`
-Returns model status, version, accuracy metrics.
-
----
-
-## Training Pipeline
+## Run it locally
 
 ```bash
+git clone https://github.com/shivam31bharti-arch/DeepDiagnosis.git
+cd DeepDiagnosis
+python -m venv .venv
+.venv\Scripts\activate        # Windows; on macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python train.py
 ```
 
-Training stages:
-1. Load & clean 246K-row dataset
-2. Label encoding + stratified train/val/test split (70/15/15)
-3. Train XGBoost (300 rounds, early stopping)
-4. Train MLP Neural Net (60 epochs, early stopping + LR decay)
-5. Grid search ensemble weights (XGB vs NN ratio)
-6. Save all artifacts + training summary JSON
-
----
-
-## Running the API
+Download the dataset CSV into `data/`, then:
 
 ```bash
-python app.py
-# → http://127.0.0.1:5000
+python train.py   # trains both models and writes everything to models/
+python app.py     # serves http://127.0.0.1:5000
 ```
 
----
+Set `DD_DATA_PATH` or `DD_MODEL_DIR` to keep the dataset or the trained models somewhere else.
 
-## Model Performance
+## Project layout
 
-| Model | Accuracy | Top-3 Accuracy |
-|---|---|---|
-| XGBoost | ~85%+ | — |
-| Neural Net (MLP) | ~85% | — |
-| **Ensemble** | **85.52%** | Higher |
+```
+app.py            Flask app: web page and REST API
+train.py          Training pipeline: XGBoost, MLP, ensemble weight search
+templates/        Web page (index.html)
+requirements.txt
+data/             Dataset CSV (not tracked)
+models/           Written by train.py (not tracked):
+                  xgb_model.joblib, nn_model.keras, scaler.joblib,
+                  label_encoder.joblib, feature_names.json,
+                  ensemble_config.json, training_summary.json
+```
 
-> Note: On sparse binary tabular data with 700+ classes, XGBoost-based ensembles outperform pure neural network approaches (documented in literature).
+## Limitations
 
----
+- The dataset is augmented and is not clinical data. These accuracy figures say nothing about performance on real patients.
+- The ensemble weight is chosen on the test split and then reported on that same split, so the ensemble figure is slightly optimistic. Choosing it on the validation split would be cleaner.
+- Symptoms have to match the training vocabulary. There is no synonym or free-text handling.
+- Trained models are not included in the repository, so the app needs one local training run first.
 
-## Research Context
+## Stack
 
-This project is connected to IEEE-published research on ML-based medical classification:
-
-- *"Beyond the Biopsy: A Comprehensive ML Approach to Thyroid Cancer Staging"* — ICoICI 2024 (**11 citations**)
-- *"Risk Prediction of Heroin Drug Consumption using Machine Learning Algorithms"* — GCCIT 2024
-- *"Predictive Modeling of Life Expectancy Using Machine Learning Algorithms"* — GCCIT 2024
-
-**Author IEEE profile:** https://ieeexplore.ieee.org/author/37089739417
-
----
-
-## Tech Stack
-
-- **ML:** XGBoost, TensorFlow/Keras, Scikit-learn
-- **API:** Flask
-- **Data:** Pandas, NumPy
-- **Serialization:** Joblib
+Python · XGBoost · TensorFlow / Keras · scikit-learn · pandas · NumPy · Flask
 
 ---
 
-## Notes
-
-- Dataset file (`Final_Augmented_dataset_Diseases_and_Symptoms.csv`) and trained model artifacts are excluded from this repo due to size.
-- The model runs on CPU for inference (CUDA disabled at startup for portability).
+Shivam Kumar Bharti · [Portfolio](https://shivam-bharti-portfolio.vercel.app) · [LinkedIn](https://www.linkedin.com/in/shivam-bharti-430806307/)
